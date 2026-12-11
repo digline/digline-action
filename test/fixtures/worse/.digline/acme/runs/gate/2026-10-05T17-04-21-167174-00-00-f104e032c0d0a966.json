@@ -22,8 +22,7 @@
           "reason": "'Acme Support' not found in the output",
           "score": 0.0,
           "status": "fail",
-          "threshold": 1.0,
-          "tolerance": 0.0
+          "threshold": 1.0
         },
         {
           "assertion": "length",
@@ -36,8 +35,7 @@
           "reason": "27 characters, within bounds (at most 200)",
           "score": 1.0,
           "status": "pass",
-          "threshold": 1.0,
-          "tolerance": 0.0
+          "threshold": 1.0
         }
       ]
     },
@@ -52,8 +50,7 @@
           "reason": "'Acme Support' found in the output",
           "score": 1.0,
           "status": "pass",
-          "threshold": 1.0,
-          "tolerance": 0.0
+          "threshold": 1.0
         },
         {
           "assertion": "length",
@@ -66,13 +63,12 @@
           "reason": "50 characters, within bounds (at most 200)",
           "score": 1.0,
           "status": "pass",
-          "threshold": 1.0,
-          "tolerance": 0.0
+          "threshold": 1.0
         }
       ]
     }
   ],
-  "schema_version": 25,
+  "schema_version": 26,
   "suite": "gate",
   "target_config": {
     "values": {
