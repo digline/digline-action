@@ -273,6 +273,9 @@ which digline you get — the `image` default does, and CI checks it against the
 newest digline on PyPI so it cannot quietly fall behind. Pin your derivation to
 that same digline version and they stay in step.
 
+Use an image built from digline 0.32.1 or later. An older one still runs, but
+what the suite prints can appear in the headline and the comment.
+
 ## Keys
 
 Set them as `env:` on the step. The action forwards each name in `forward-env`
