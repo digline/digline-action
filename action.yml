@@ -119,7 +119,7 @@ outputs:
     value: ${{ steps.gate.outputs.exit-code }}
   headline:
     description: >-
-      The first line of the comparison when digline compared: the same
+      The first line of the comparison that is not blank, when digline compared: the same
       sentence the report shows. Otherwise a sentence from this action that
       names the code and where the reason is, never digline's stderr.
       That first line is digline's own from digline 0.32.1, whose stdout carries
@@ -164,6 +164,53 @@ runs:
         # fixture is for.
         set +e
         set -uo pipefail
+
+        # One stream, in the order it was written. The runner reads stdout and
+        # stderr apart, so a line of one can be read after a later line of the
+        # other, and the marks below would not hold around both. `$(…)` still
+        # captures stdout alone: inside it, stderr is this step's stdout.
+        exec 2>&1
+
+        # What digline and the suite print is text to show, and the runner would
+        # read a line of it that starts with `::` as a workflow command. So it is
+        # printed between GitHub's `stop-commands` and the line that resumes
+        # them, with a token made anew each time. The token is never exported, so
+        # the container is not given it.
+        #
+        # The resume starts with a newline: output that does not end in one would
+        # leave the mark in the middle of a line, where it is not read, and every
+        # annotation after it would be lost.
+        stopped=""
+        stop_commands() {
+          stopped=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          # No token, no run: this is the step failing, and the trap records it.
+          [ "${#stopped}" -eq 32 ] || { stopped=""; exit 1; }
+          echo "::stop-commands::${stopped}"
+        }
+        resume_commands() {
+          [ -n "${stopped}" ] || return 0
+          printf '\n::%s::\n' "${stopped}"
+          stopped=""
+        }
+
+        # annotate <level> <title> <message>, encoded as GitHub's own toolkit
+        # encodes a command (actions/toolkit, packages/core/src/command.ts): `%`
+        # first, then the line ends, and in a property `:` and `,` too. Without
+        # it a `%` in the text is decoded into something nobody wrote.
+        encode() {
+          local text=$1
+          text=${text//'%'/'%25'}
+          text=${text//$'\r'/'%0D'}
+          text=${text//$'\n'/'%0A'}
+          printf '%s' "${text}"
+        }
+        annotate() {
+          local title
+          title=$(encode "$2")
+          title=${title//:/'%3A'}
+          title=${title//,/'%2C'}
+          printf '::%s title=%s::%s\n' "$1" "${title}" "$(encode "$3")"
+        }
 
         digline() {
           docker run "${docker_args[@]}" "${INPUT_IMAGE}" "$@"
@@ -212,7 +259,8 @@ runs:
         # `action` forces the third kind whatever the number, for a stop of this step's
         # own: its code is the shell's, and a 1 from bash is not digline's 1.
         #
-        # The headline is the comparison's first line when there is one. Otherwise it
+        # The headline is the comparison's first line that is not blank, when there is
+        # one, so "it printed no reason" is said only of no text at all. Otherwise it
         # is a sentence written here, and never digline's stderr: what a suite or the
         # code it imports prints there can quote the payload, and it reaches the
         # person reading the log and no one else. (ADR 0043)
@@ -228,12 +276,28 @@ runs:
         record() {
           local what=$1 code=$2 kind headline failed=""
           kind=${3:-$(kind_of "${code}")}
-          headline=$(head -n 1 "${report}")
+          resume_commands
+          headline=$(LC_ALL=C grep -a -m 1 '[^[:space:]]' "${report}")
           case "${kind}" in
             verdict|digline)
               if [ -z "${headline}" ]; then
                 headline="${what} exited ${code}: $(name_of "${code}")."
                 case "${code}" in
+                  1)
+                    # `digline run` compares nothing, so none of the three causes
+                    # can be its own. digline gives no 1 from it either: a 1 here
+                    # is what stopped before digline could answer.
+                    if [ "${what}" = "digline run" ]; then
+                      headline="${what} exited 1: the run stopped before the comparison,"
+                      headline="${headline} so nothing was compared. The reason is in the job"
+                      headline="${headline} log."
+                    else
+                      headline="${headline} It printed no reason. There are three: a check"
+                      headline="${headline} got worse, a canary moved, or the judge"
+                      headline="${headline} contradicted a person about a reviewed answer. See"
+                      headline="${headline} the job log."
+                    fi
+                    ;;
                   64)
                     headline="${headline} It is not a verdict on the suite. The usual causes"
                     headline="${headline} are a store whose schema does not match the digline"
@@ -241,12 +305,6 @@ runs:
                     headline="${headline} command line digline does not accept. digline's"
                     headline="${headline} message, which names the cause and what to do about"
                     headline="${headline} it, is in the job log."
-                    ;;
-                  1)
-                    headline="${headline} It printed no reason. There are three: a check"
-                    headline="${headline} got worse, a canary moved, or the judge"
-                    headline="${headline} contradicted a person about a reviewed answer. See"
-                    headline="${headline} the job log."
                     ;;
                   *)
                     headline="${headline} It is not a verdict on the suite; the reason is in the job log."
@@ -273,7 +331,7 @@ runs:
              find "${stored}" ! -user "$(id -u)" -print -quit | grep -q .; then
             note="${stored} holds files owned by another user, so later steps"
             note="${note} that touch it may fail. This means --user did not take."
-            echo "::warning title=digline wrote files you do not own::${note}"
+            annotate warning "digline wrote files you do not own" "${note}"
           fi
 
           {
@@ -289,12 +347,12 @@ runs:
           recorded=1
 
           case "${kind}:${code}" in
-            verdict:0) echo "::notice title=digline: nothing got worse::${headline}" ;;
-            verdict:1) echo "::error title=digline stopped this job (exit 1)::${headline}" ;;
-            digline:2) echo "::error title=digline: the run could not be judged::${headline}" ;;
-            digline:64) echo "::error title=digline refused the request (exit 64)::${headline}" ;;
-            digline:70) echo "::error title=digline: internal error (exit 70)::${headline}" ;;
-            action:*) echo "::error title=digline-action failed; not a digline exit code::${headline}" ;;
+            verdict:0) annotate notice "digline: nothing got worse" "${headline}" ;;
+            verdict:1) annotate error "digline stopped this job (exit 1)" "${headline}" ;;
+            digline:2) annotate error "digline: the run could not be judged" "${headline}" ;;
+            digline:64) annotate error "digline refused the request (exit 64)" "${headline}" ;;
+            digline:70) annotate error "digline: internal error (exit 70)" "${headline}" ;;
+            action:*) annotate error "digline-action failed; not a digline exit code" "${headline}" ;;
           esac
         }
         # A stop nobody planned for, `set -u` meeting an unset name included, still
@@ -338,6 +396,7 @@ runs:
           # The planned call count goes to stderr and lands in the log before
           # the first call, which is where somebody paying for it can see it.
           # stdout is the key alone, which is why it can be captured like this.
+          stop_commands
           key=$(digline run --suite "${INPUT_SUITE}" "${perimeter[@]}")
           ran=$?
           # A 2 is a run that judged nothing (digline ADR 0049 §3, from 0.34.0):
@@ -357,6 +416,7 @@ runs:
             exit 0
           fi
           echo "ran ${INPUT_SUITE}: ${key}"
+          resume_commands
         else
           key=latest
         fi
@@ -365,6 +425,7 @@ runs:
         # would put it in the report at a position nothing guarantees — while
         # the first line of the report is what becomes the `headline` output.
         # The note still reaches the job log, which is where it is actionable.
+        stop_commands
         digline compare --suite "${INPUT_SUITE}" --run "${key}" \
           "${perimeter[@]}" | tee "${report}"
         compared=${PIPESTATUS[0]}
@@ -404,10 +465,18 @@ runs:
       run: |
         set -euo pipefail
 
-        # The three kinds the gate step recorded, in the same words.
+        # Whether digline said anything. A report of blank lines says nothing.
+        said=""
+        if [ -n "${REPORT}" ] && LC_ALL=C grep -aq '[^[:space:]]' "${REPORT}"; then
+          said=1
+        fi
+
+        # The three kinds the gate step recorded, in the same words. The reason is
+        # below only where digline printed one: the sentence that stands in for it
+        # says where else to look.
         case "${KIND}:${STATUS}" in
           verdict:0) verdict="Nothing got worse." ;;
-          verdict:1) verdict="**digline stopped this job.** The reason is below." ;;
+          verdict:1) verdict="**digline stopped this job.**${said:+ The reason is below.}" ;;
           digline:2) verdict="**The run could not be judged**, so nothing downstream of it is meaningful." ;;
           digline:64) verdict="**digline refused the request** (exit \`64\`). This is not a verdict on the suite." ;;
           digline:70) verdict="**digline failed in a way nobody anticipated** (exit \`70\`). This is not a verdict on the suite." ;;
@@ -456,7 +525,7 @@ runs:
           echo
           echo "${verdict}"
           echo
-          if [ -n "${REPORT}" ] && [ -s "${REPORT}" ]; then
+          if [ -n "${said}" ]; then
             # `|| true` inside, because a report with no backtick at all is the
             # ordinary one: grep then exits 1, `pipefail` hands that to the
             # assignment, `set -e` ends the step, and no comment is posted.
@@ -467,7 +536,7 @@ runs:
             cat "${REPORT}"
             echo "${fence}"
           else
-            # Nothing was compared, so there is no comparison to quote. The
+            # Nothing was printed, so there is no comparison to quote. The
             # reason is digline's stderr, and it stays in the job log: what a
             # suite or the code it imports prints there can quote the payload,
             # and this comment reaches everybody who can read the pull request.
@@ -476,8 +545,8 @@ runs:
           fi
           echo
           if [ -n "${STATUS}" ]; then
-            echo "<sub>Exit code \`${STATUS}\`: \`0\` fine, \`1\` stopped for the"
-            echo "reason above, \`2\` could not be judged, \`64\` refused, \`70\` failed"
+            echo "<sub>Exit code \`${STATUS}\`: \`0\` fine, \`1\` stopped, as said"
+            echo "above, \`2\` could not be judged, \`64\` refused, \`70\` failed"
             echo "unexpectedly. The baseline is the one committed in this"
           else
             echo "<sub>No digline exit code. The baseline is the one committed in this"
@@ -515,7 +584,8 @@ runs:
           note="the comparison could not be posted. The commonest cause is a"
           note="${note} workflow without \`permissions: pull-requests: write\`."
           note="${note} The verdict is unaffected and is in the log above."
-          echo "::warning title=digline: the comment was not posted::${note}"
+          # A fixed sentence, with nothing in it to encode but the title's colon.
+          echo "::warning title=digline%3A the comment was not posted::${note}"
         fi
         exit 0
 

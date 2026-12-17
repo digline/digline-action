@@ -6,7 +6,7 @@ a baseline you reviewed and committed. This is its GitHub Action. It holds this
 branch's output against that baseline and puts the comparison on the pull
 request.
 
-What this README describes holds from `v1.24.0`, and `@v1` points there.
+What this README describes holds from `v1.24.2`, and `@v1` points there.
 
 ```yaml
 name: digline
@@ -37,7 +37,7 @@ to any older default image. Run `digline migrate` to bring the store up to
 date, or pin the earlier image with the `image` input.
 
 The example uses `@v1`, which moves with fixes. The Marketplace's copy button
-pins the exact tag, `@v1.24.0`. Pinning an exact tag or a commit SHA is a
+pins the exact tag, `@v1.24.2`. Pinning an exact tag or a commit SHA is a
 legitimate supply-chain choice, and it is a choice: a workflow that makes it
 does not receive the fixes.
 
@@ -94,7 +94,7 @@ renderings of one comparison drift apart the day either of them moves.
 | | |
 |---|---|
 | `0` | nothing got worse — the job passes |
-| `1` | digline stopped the job — the job fails, and it comments. The reason is in the comment and in `headline`: a check got worse, a canary moved, or the judge contradicted a person about a reviewed answer |
+| `1` | digline stopped the job — the job fails, and it comments. The reason is in the comment and in `headline`: a check got worse, a canary moved, or the judge contradicted a person about a reviewed answer. Where `digline run` is what ended with `1`, nothing was compared: the comment says that, and the reason is in the job log |
 | `2` | the run could not be judged — the job fails, and it comments. Nothing downstream of it is meaningful, including any conclusion from the green checks beside it |
 | `64` | digline refused the request you made: a suite that could not be loaded, a tenant that does not match. Not a verdict on the suite |
 | `70` | digline failed in a way nobody anticipated, and printed the traceback to the job log. Not a refusal, and not a verdict on the suite |
@@ -120,6 +120,12 @@ returned nothing the action could record, the action exits `255` instead. A
 shell that stopped on its own `1`, for example, would otherwise read as
 digline's verdict. An exit code must never be readable as a verdict when
 nothing was judged. `exit-code` stays empty in this case as well.
+
+What digline and your suite print goes to the job log as text: the action
+suspends workflow commands around it, so a line that starts with `::` is shown
+and not acted on. That holds for the ones a suite prints on purpose as well, an
+`::add-mask::` or an `::error::` of its own. Register a mask in a step before
+this one.
 
 The outputs are readable **even when the gate fails**, which is the case that
 matters — the action records the verdict and then carries it, in that order, and
@@ -183,7 +189,8 @@ set and empty, and the empty value means something:
 - `run-key` is empty only where `digline run` printed no key. A run that judged
   nothing was written and printed its key, and that key is reported;
 - the `report` file exists and is empty when nothing was compared;
-- `headline` is the comparison's first line when digline compared, and
+- `headline` is the comparison's first line that is not blank when digline
+  compared, and
   otherwise a sentence from the action naming the code. What keeps your
   suite's output out of it is two promises, made by two different pieces, and
   neither is enough alone. The action promises never to republish digline's
@@ -265,6 +272,9 @@ this action's line and digline is on its own, so `@v1` alone does not tell you
 which digline you get — the `image` default does, and CI checks it against the
 newest digline on PyPI so it cannot quietly fall behind. Pin your derivation to
 that same digline version and they stay in step.
+
+Use an image built from digline 0.32.1 or later. An older one still runs, but
+what the suite prints can appear in the headline and the comment.
 
 ## Keys
 
