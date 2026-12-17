@@ -429,7 +429,6 @@ runs:
         digline compare --suite "${INPUT_SUITE}" --run "${key}" \
           "${perimeter[@]}" | tee "${report}"
         compared=${PIPESTATUS[0]}
-        resume_commands
         # Never greener than `run` said: a run that judged nothing is a 2, even
         # if a `compare` read it as a 0.
         if [ "${compared}" -eq 0 ] && [ -n "${judged_nothing:-}" ]; then

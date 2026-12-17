@@ -113,7 +113,9 @@ outcome() {
   fi
   env -u "${drop:-NOTHING}" PATH="$work/bin:$PATH" GITHUB_OUTPUT="$out" \
     GITHUB_WORKSPACE="$work/case" RUNNER_TEMP="$work/case" "${inputs[@]}" "$@" \
-    bash -e "$work/gate.sh" > "$log" 2>&1 || true
+    bash -e "$work/gate.sh" > "$log" 2> "$work/case/stderr" || true
+  # One stream, so the marks around what is printed hold for all of it.
+  [ ! -s "$work/case/stderr" ] || fail "written apart from the rest of the log: $(cat "$work/case/stderr")"
 
   # Each output, read the way the runner reads the file: `name=value`, or the
   # `name<<DELIM` block the headline is written as.
@@ -308,6 +310,13 @@ grep -qxF 'error|digline stopped this job (exit 1)|coverage 50%25 and 100%0Aof i
   || fail "the annotation is not the line digline printed: $(cat "$notes")"
 outcome "a carriage return in the first line" STUB_COMPARE=1 STUB_OUT=$'one\rtwo\n'
 grep -qxF 'error|digline stopped this job (exit 1)|one\rtwo' "$notes" || fail "$(cat "$notes")"
+# The encoding itself, against the toolkit's: a property escapes `:` and `,` as
+# well, and the message does not.
+case="the encoding"
+sed -n '/^encode() {$/,/^}$/p; /^annotate() {$/,/^}$/p' "$work/gate.sh" > "$work/annotate.sh"
+encoded=$(bash -c '. "$1"; annotate error "$2" "$2"' _ "$work/annotate.sh" $'a:b,c%3A\r\nd')
+[ "$encoded" = '::error title=a%3Ab%2Cc%253A%0D%0Ad::a:b,c%253A%0D%0Ad' ] || fail "$encoded"
+
 # The warning about the store's owner quotes a path, so it is encoded too. The
 # stub `find` is what finds a file of somebody else's.
 printf '#!/usr/bin/env bash\necho theirs\n' > "$work/bin/find"; chmod +x "$work/bin/find"
