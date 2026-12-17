@@ -183,7 +183,7 @@ jobs:
             echo "expected digline's exit 1, got '${{ steps.gate.outputs.exit-code }}'"
             echo "An empty string here means the action died before recording"
             echo "anything — which is what an inherited errexit did once, taking"
-            echo "the comment with it. 1 is 'something got worse'; 2 would be"
+            echo "the comment with it. 1 is digline's verdict; 2 would be"
             echo "'could not be judged', and this fixture is neither."; exit 1; }
 
           case "${{ steps.gate.outputs.headline }}" in
@@ -194,7 +194,7 @@ jobs:
   refused:
     name: A refused run exits 64, never 1
     # The path that lost digline's code until v1.1.0: `digline run` failing.
-    # The action exited 1, "something got worse", about a run that does not
+    # The action exited 1, digline's verdict, about a run that does not
     # exist, with no outputs and no comment. A suite path that names nothing is
     # a refusal digline makes before it calls anything, so `run: true` here
     # spends nothing.

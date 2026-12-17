@@ -52,7 +52,8 @@ digline's image is a Linux one.
 
 That runs the suite, compares the result against
 `.digline/<tenant>/baselines/<suite>.json` — the baseline you committed — and
-fails the job if anything got worse.
+fails the job if anything got worse, if a canary moved, or if the judge
+contradicted a person about a reviewed answer.
 
 *Baseline*, *suite*, *tenant* and *env* are digline's words: the
 [guide](https://digline.dev/product/guide/#1-a-baseline-is-a-photograph)
@@ -61,11 +62,11 @@ suite; the [API reference](https://digline.dev/product/api/#suite) explains
 tenant and env. A *suspended* case is one taken out of judgement with a stated
 reason: [trigger three](https://digline.dev/product/guide/#trigger-three-a-case-stopped-being-judged).
 
-On a regression it comments:
+When digline stops the job, it comments. On a regression:
 
 > ### digline — `eval/suite.py`
 >
-> **Something got worse.**
+> **digline stopped this job.** The reason is below.
 >
 > ```
 > 1 check got worse compared with the reference. Every case could be judged.
@@ -93,7 +94,7 @@ renderings of one comparison drift apart the day either of them moves.
 | | |
 |---|---|
 | `0` | nothing got worse — the job passes |
-| `1` | something got worse — the job fails, and it comments |
+| `1` | digline stopped the job — the job fails, and it comments. The reason is in the comment and in `headline`: a check got worse, a canary moved, or the judge contradicted a person about a reviewed answer |
 | `2` | the run could not be judged — the job fails, and it comments. Nothing downstream of it is meaningful, including any conclusion from the green checks beside it |
 | `64` | digline refused the request you made: a suite that could not be loaded, a tenant that does not match. Not a verdict on the suite |
 | `70` | digline failed in a way nobody anticipated, and printed the traceback to the job log. Not a refusal, and not a verdict on the suite |
@@ -117,7 +118,7 @@ The action exits with the failing code only when that code cannot be mistaken
 for digline's. When what failed returned `0`, `1`, `2`, `64` or `70`, or
 returned nothing the action could record, the action exits `255` instead. A
 shell that stopped on its own `1`, for example, would otherwise read as
-*something got worse*. An exit code must never be readable as a verdict when
+digline's verdict. An exit code must never be readable as a verdict when
 nothing was judged. `exit-code` stays empty in this case as well.
 
 The outputs are readable **even when the gate fails**, which is the case that
@@ -147,7 +148,7 @@ its own CI asserts this against a red fixture:
           echo "$HEADLINE"
           case "$CODE" in
             0) echo "proceed" ;;
-            1) echo "something got worse"; exit 1 ;;
+            1) echo "digline stopped this job: the headline says why"; exit 1 ;;
             2) echo "could not be judged — nothing downstream is meaningful"; exit 1 ;;
             *) echo "no verdict (exit-code '$CODE'): see the headline"; exit 1 ;;
           esac
@@ -198,7 +199,7 @@ what they mean there.
 
 A comment on every green pull request is what teaches a reviewer to scroll past
 digline's comments, and by the time one matters they have learned to. The green
-check mark already carries that news. A regression and an unjudged run always
+check mark already carries that news. An exit `1` and an unjudged run always
 comment, whatever this is set to.
 
 ### The comment's limits
@@ -219,7 +220,7 @@ it by a marker built from `suite` alone. That has three consequences, open as
 
 And one that follows from a default. With `comment-on-success: false`, the
 default, a comment is never brought back to green: a suite that gets worse
-comments *Something got worse*, and when a later push fixes it the check turns
+comments *digline stopped this job*, and when a later push fixes it the check turns
 green while that comment stays, saying what is no longer true.
 `comment-on-success: true` keeps it current, at the cost of a comment on every
 green pull request — the cost [above](#why-comment-on-success-is-off) is why it

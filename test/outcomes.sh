@@ -160,7 +160,7 @@ outcome "run judged nothing, compare 1" STUB_RUN=2 STUB_COMPARE=1 STUB_OUT=$'1 c
 [ "$code" = 1 ] && [ "$exited" = 1 ] || fail "exit-code '$code', exits $exited; the regression compare found is not the code"
 [ "$kind" = verdict ] || fail "kind is '$kind', not the verdict compare gave"
 [ "$key" = 2026-10-08T00-00-00-key ] || fail "run-key is '$key' for a run that was written"
-grep -q '::error title=digline: something got worse::' "$log" || fail "annotation"
+grep -q '::error title=digline stopped this job (exit 1)::1 check got worse.' "$log" || fail "annotation"
 
 # A 2 with no key is not that run: it stops where it is, as a 64 or a 70 does.
 outcome "run 2 without a key" STUB_RUN=2 STUB_NO_KEY=1
@@ -201,6 +201,41 @@ outcome "compare 2" STUB_COMPARE=2 STUB_OUT=$'1 case could not be judged.\n'
 [ "$code" = 2 ] && [ "$exited" = 2 ] || fail "exit-code '$code', exits $exited, not 2"
 [ "$headline" = "1 case could not be judged." ] || fail "headline is not the report's: $headline"
 grep -q '::error title=digline: the run could not be judged::' "$log" || fail "annotation"
+
+# --- 2b. a 1 is titled by what it does, and digline's sentence says why ------- #
+# A 1 has three causes, and two of them are not a check that got worse. The
+# title used to say *Something got worse* over a sentence that began *Nothing
+# got worse*. The sentences are digline 1.9.0's own, the default image's, for a
+# canary that went up and for a judge that failed an answer a person said yes to.
+stopped() {
+  [ "$code" = 1 ] && [ "$exited" = 1 ] || fail "exit-code '$code', exits $exited, not 1"
+  [ "$kind" = verdict ] || fail "kind is '$kind', not a verdict"
+  ! grep -qi 'something got worse' "$log" "$body" "$out" || fail "a 1 is titled as a worsening"
+  grep -qF '**digline stopped this job.** The reason is below.' "$body" || fail "the comment's title"
+  # `below` has to be true: the title, then the reason, in that order.
+  awk -v why="$1" 'index($0, "digline stopped this job") { titled = 1 }
+                   titled && index($0, why) { found = 1 }
+                   END { exit !found }' "$body" || fail "the comment does not say why under its title"
+  grep -F '::error title=digline stopped this job (exit 1)::' "$log" | grep -qF "$1" || fail "the annotation does not say why"
+  case "$headline" in *"$1"*) ;; *) fail "the headline does not say why: $headline" ;; esac
+}
+
+outcome "a canary moved" STUB_COMPARE=1 STUB_OUT=$'Nothing got worse compared with the reference. 1 check improved. Every case could be judged. No case is suspended. The suite\'s checks are unchanged from the reference. The model under this alias likely changed: the canary probe moved from 0.750000 to 0.950000.\n'
+stopped "the canary probe moved from 0.750000 to 0.950000"
+
+outcome "the judge contradicted a person" STUB_COMPARE=1 STUB_OUT=$'The judge contradicted a person on 1 reviewed answer, and the case fails: said for tone, failed where the person said yes. Nothing got worse compared with the reference. Every case could be judged.\n'
+stopped "The judge contradicted a person on 1 reviewed answer"
+
+outcome "a check got worse" STUB_COMPARE=1 STUB_OUT=$'1 check got worse compared with the reference. Every case could be judged.\n'
+stopped "1 check got worse compared with the reference"
+
+# A 1 with nothing on stdout: the sentence is this action's, so it names the
+# three causes and not one of them, and says where to look.
+outcome "a 1 that printed nothing" STUB_COMPARE=1
+stopped "a check got worse, a canary moved, or the judge contradicted a person about a reviewed answer"
+case "$headline" in "digline compare exited 1: digline stopped this job."*"See the job log.") ;;
+  *) fail "headline: $headline" ;; esac
+case "$headline" in *"not a verdict"*) fail "a 1 is said not to be a verdict: $headline" ;; esac
 
 # --- 3. the action fails: not a digline code, and not reported as one --------- #
 outcome "image not pulled" STUB_COMPARE=125

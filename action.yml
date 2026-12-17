@@ -108,7 +108,8 @@ outputs:
       The code digline gave. Where `digline run` and `digline compare` both
       give a verdict or a 2, the stronger of the two: a regression over a run
       that judged nothing, and a run that judged nothing over a clean
-      comparison. 0 nothing got worse, 1 something got worse: those two are
+      comparison. 0 nothing got worse, 1 digline stopped the job, and the
+      headline says why: those two are
       the verdict. 2 the run could not be judged, 64
       digline refused the request, 70 digline failed in a way nobody
       anticipated: those three are digline's and are not a verdict. Empty when
@@ -178,6 +179,13 @@ runs:
         # which digline never exits with, so it is this action failing (an image that
         # could not be pulled is docker's 125) and it is never reported as digline's.
         # The table is digline's `wire/contract.py`, and 70 is ADR 0041's.
+        #
+        # **A 1 is named by what it does and never by its cause.** It has three: a
+        # check got worse, a canary moved, or the judge contradicted a person about
+        # a reviewed answer. Only digline's own sentence says which, so every title
+        # here says that digline stopped the job and leaves the reason to it. It
+        # used to say *something got worse* over a sentence that began *Nothing got
+        # worse*.
         kind_of() {
           case "$1" in
             0|1) echo verdict ;;
@@ -188,7 +196,7 @@ runs:
         name_of() {
           case "$1" in
             0) echo "nothing got worse" ;;
-            1) echo "something got worse" ;;
+            1) echo "digline stopped this job" ;;
             2) echo "the run could not be judged" ;;
             64) echo "digline refused the request" ;;
             70) echo "digline failed in a way nobody anticipated" ;;
@@ -234,6 +242,12 @@ runs:
                     headline="${headline} message, which names the cause and what to do about"
                     headline="${headline} it, is in the job log."
                     ;;
+                  1)
+                    headline="${headline} It printed no reason. There are three: a check"
+                    headline="${headline} got worse, a canary moved, or the judge"
+                    headline="${headline} contradicted a person about a reviewed answer. See"
+                    headline="${headline} the job log."
+                    ;;
                   *)
                     headline="${headline} It is not a verdict on the suite; the reason is in the job log."
                     ;;
@@ -276,7 +290,7 @@ runs:
 
           case "${kind}:${code}" in
             verdict:0) echo "::notice title=digline: nothing got worse::${headline}" ;;
-            verdict:1) echo "::error title=digline: something got worse::${headline}" ;;
+            verdict:1) echo "::error title=digline stopped this job (exit 1)::${headline}" ;;
             digline:2) echo "::error title=digline: the run could not be judged::${headline}" ;;
             digline:64) echo "::error title=digline refused the request (exit 64)::${headline}" ;;
             digline:70) echo "::error title=digline: internal error (exit 70)::${headline}" ;;
@@ -337,7 +351,7 @@ runs:
           if [ "${ran}" -ne 0 ]; then
             # digline's code, whatever it is: 64 for a suite that could not be
             # loaded, 70 for a failure nobody anticipated. Never 1, which is
-            # "something got worse" about a run that does not exist. (ADR 0041)
+            # a verdict about a run that does not exist. (ADR 0041)
             key=""
             record "digline run" "${ran}"
             exit 0
@@ -393,7 +407,7 @@ runs:
         # The three kinds the gate step recorded, in the same words.
         case "${KIND}:${STATUS}" in
           verdict:0) verdict="Nothing got worse." ;;
-          verdict:1) verdict="**Something got worse.**" ;;
+          verdict:1) verdict="**digline stopped this job.** The reason is below." ;;
           digline:2) verdict="**The run could not be judged**, so nothing downstream of it is meaningful." ;;
           digline:64) verdict="**digline refused the request** (exit \`64\`). This is not a verdict on the suite." ;;
           digline:70) verdict="**digline failed in a way nobody anticipated** (exit \`70\`). This is not a verdict on the suite." ;;
@@ -462,8 +476,8 @@ runs:
           fi
           echo
           if [ -n "${STATUS}" ]; then
-            echo "<sub>Exit code \`${STATUS}\`: \`0\` fine, \`1\` something got"
-            echo "worse, \`2\` could not be judged, \`64\` refused, \`70\` failed"
+            echo "<sub>Exit code \`${STATUS}\`: \`0\` fine, \`1\` stopped for the"
+            echo "reason above, \`2\` could not be judged, \`64\` refused, \`70\` failed"
             echo "unexpectedly. The baseline is the one committed in this"
           else
             echo "<sub>No digline exit code. The baseline is the one committed in this"
@@ -481,7 +495,7 @@ runs:
         # selection streams and `tail` picks the newest across every page.
         # A comment that cannot be posted must not become the job's verdict.
         # The commonest cause is a workflow without `pull-requests: write`, and
-        # turning that into a failed gate would report "something got worse"
+        # turning that into a failed gate would report a 1
         # about a run that may well have been green. It warns, and the exit
         # code below is still digline's.
         set +e
@@ -508,7 +522,7 @@ runs:
     # The gate itself, last, so the comment is posted before the job fails.
     # The exit code is digline's, unchanged, 2, 64 and 70 included: it is the
     # contract, and an action that translated it into a pass/fail of its own
-    # would be throwing away the difference between "this got worse" and "this
+    # would be throwing away the difference between "digline stopped this" and "this
     # could not be judged". It never puts a 1 where digline gave another code.
     - id: verdict
       if: always()
