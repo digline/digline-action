@@ -13,7 +13,8 @@
 # with, never replaced by a 1; the four outputs are written; the kind decides
 # the words, so 64 is a refusal, 70 is not, and an action failure is never
 # reported as a digline code; and digline's stderr reaches none of the
-# outputs or the comment.
+# outputs or the comment. And what is printed is shown and never acted on: the
+# annotations are read from the log as the runner reads it (`commands.py`).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,6 +30,38 @@ for name in ("gate", "comment", "verdict"):
     pathlib.Path(sys.argv[1], f"{name}.sh").write_text(step["run"], encoding="utf-8")
 PY
 
+# The log as the runner reads it: one line per command it would act on, decoded,
+# as `level|title|message`. It honours `stop-commands`, so a command printed
+# inside the marks is not here, and one printed after a resume that is not alone
+# on its line is not here either.
+cat > "$work/commands.py" <<'PY'
+import re, sys
+
+def decode(text, *more):
+    for code, char in (*more, ("%0D", "\r"), ("%0A", "\n"), ("%25", "%")):
+        text = text.replace(code, char)
+    return text
+
+token = None
+for line in re.split(r"\r\n|\r|\n", open(sys.argv[1], encoding="utf-8", errors="replace").read()):
+    line = line.lstrip()
+    if token is not None:
+        if line.rstrip() == f"::{token}::":
+            token = None
+        continue
+    found = re.match(r"::([a-z-]+)(?: (.*?))?::(.*)$", line)
+    if found is None:
+        continue
+    name, properties, message = found.groups()
+    if name == "stop-commands":
+        token = message
+        continue
+    title = (properties or "").removeprefix("title=")
+    print(name, decode(title, ("%3A", ":"), ("%2C", ",")), repr(decode(message))[1:-1], sep="|")
+if token is not None:
+    print("still stopped||")
+PY
+
 # `docker run <flags> <image> <command> ...`: the command is the first argument
 # after the image. Every call writes a line to stderr that must never travel.
 cat > "$work/bin/docker" <<'STUB'
@@ -39,6 +72,10 @@ for a in "$@"; do
   [ "$a" = "$INPUT_IMAGE" ] && seen=1
 done
 echo "PAYLOAD-FROM-THE-SUITE" >&2
+# What this container was given, for the case that asks whether the token is.
+env > "$GITHUB_WORKSPACE/container-env"; printf '%s\n' "$@" >> "$GITHUB_WORKSPACE/container-env"
+[ -z "${STUB_STORE:-}" ] || mkdir -p "$GITHUB_WORKSPACE/$INPUT_ROOT/.digline"
+[ -z "${STUB_ERR:-}" ] || printf '%s' "$STUB_ERR" >&2
 case "$command" in
   run)
     # A 2 is a run that was written and judged nothing: it prints its key too,
@@ -99,6 +136,7 @@ if found is None:
 print(found)
 PY
   }
+  notes="$work/case/notes"; python3 "$work/commands.py" "$log" > "$notes"
   code=$(get exit-code) || fail "exit-code was never written"
   headline=$(get headline) || fail "headline was never written"
   key=$(get run-key) || fail "run-key was never written"
@@ -130,12 +168,12 @@ outcome "run refused" STUB_RUN=64
 [ -z "$key" ] || fail "run-key is '$key' for a run that does not exist"
 case "$headline" in "digline run exited 64: digline refused the request."*) ;;
   *) fail "headline: $headline" ;; esac
-grep -q '::error title=digline refused the request (exit 64)::' "$log" || fail "annotation"
+grep -q '^error|digline refused the request (exit 64)|' "$notes" || fail "annotation"
 grep -q 'digline refused the request' "$body" || fail "the comment does not say refused"
 
 outcome "run failed unexpectedly" STUB_RUN=70
 [ "$code" = 70 ] && [ "$exited" = 70 ] || fail "exit-code '$code', exits $exited, not 70"
-grep -q '::error title=digline: internal error (exit 70)::' "$log" || fail "annotation"
+grep -q '^error|digline: internal error (exit 70)|' "$notes" || fail "annotation"
 ! grep -q 'digline refused the request' "$log" "$body" || fail "a 70 is called a refusal"
 
 # A run that judged nothing exits 2 and is written, with its key on stdout
@@ -146,7 +184,7 @@ outcome "run judged nothing" STUB_RUN=2 STUB_COMPARE=2 STUB_OUT=$'No case could 
 [ "$key" = 2026-10-08T00-00-00-key ] || fail "run-key is '$key' for a run that was written"
 [ "$headline" = "No case could be judged." ] || fail "headline is not the report's: $headline"
 grep -q 'No case could be judged.' "$report" || fail "the report is not compare's"
-grep -q '::error title=digline: the run could not be judged::' "$log" || fail "annotation"
+grep -q '^error|digline: the run could not be judged|' "$notes" || fail "annotation"
 
 # The same run, read by a compare that says 0: still a 2, never greener.
 outcome "run judged nothing, compare 0" STUB_RUN=2 STUB_COMPARE=0 STUB_OUT=$'Nothing got worse.\n'
@@ -160,7 +198,7 @@ outcome "run judged nothing, compare 1" STUB_RUN=2 STUB_COMPARE=1 STUB_OUT=$'1 c
 [ "$code" = 1 ] && [ "$exited" = 1 ] || fail "exit-code '$code', exits $exited; the regression compare found is not the code"
 [ "$kind" = verdict ] || fail "kind is '$kind', not the verdict compare gave"
 [ "$key" = 2026-10-08T00-00-00-key ] || fail "run-key is '$key' for a run that was written"
-grep -q '::error title=digline stopped this job (exit 1)::1 check got worse.' "$log" || fail "annotation"
+grep -q '^error|digline stopped this job (exit 1)|1 check got worse.' "$notes" || fail "annotation"
 
 # A 2 with no key is not that run: it stops where it is, as a 64 or a 70 does.
 outcome "run 2 without a key" STUB_RUN=2 STUB_NO_KEY=1
@@ -173,7 +211,7 @@ case "$headline" in "digline run exited 2: the run could not be judged."*) ;;
 outcome "compare 70" STUB_COMPARE=70
 [ "$code" = 70 ] && [ "$exited" = 70 ] || fail "exit-code '$code', exits $exited, not 70"
 [ "$key" = 2026-10-08T00-00-00-key ] || fail "run-key is '$key'"
-grep -q '::error title=digline: internal error (exit 70)::' "$log" || fail "annotation"
+grep -q '^error|digline: internal error (exit 70)|' "$notes" || fail "annotation"
 ! grep -q 'digline refused the request' "$log" "$body" || fail "a 70 is called a refusal"
 ! grep -q 'schema does not match' "$log" "$body" || fail "a 70 is called a schema mismatch"
 
@@ -192,7 +230,7 @@ case "$headline" in *"schema does not match the digline reading it"*) ;;
   *) fail "the 64 fallback does not name the schema mismatch: $headline" ;; esac
 case "$headline" in *older*|*newer*|*migrate*)
   fail "the 64 fallback asserts a direction, which only digline's message knows: $headline" ;; esac
-grep -q '::error title=digline refused the request (exit 64)::.*schema does not match the digline reading it' "$log" \
+grep -q '^error|digline refused the request (exit 64)|.*schema does not match the digline reading it' "$notes" \
   || fail "the annotation does not name the schema mismatch"
 grep -q 'schema does not match the digline reading it' "$body" \
   || fail "the comment does not name the schema mismatch"
@@ -200,7 +238,7 @@ grep -q 'schema does not match the digline reading it' "$body" \
 outcome "compare 2" STUB_COMPARE=2 STUB_OUT=$'1 case could not be judged.\n'
 [ "$code" = 2 ] && [ "$exited" = 2 ] || fail "exit-code '$code', exits $exited, not 2"
 [ "$headline" = "1 case could not be judged." ] || fail "headline is not the report's: $headline"
-grep -q '::error title=digline: the run could not be judged::' "$log" || fail "annotation"
+grep -q '^error|digline: the run could not be judged|' "$notes" || fail "annotation"
 
 # --- 2b. a 1 is titled by what it does, and digline's sentence says why ------- #
 # A 1 has three causes, and two of them are not a check that got worse. The
@@ -211,12 +249,12 @@ stopped() {
   [ "$code" = 1 ] && [ "$exited" = 1 ] || fail "exit-code '$code', exits $exited, not 1"
   [ "$kind" = verdict ] || fail "kind is '$kind', not a verdict"
   ! grep -qi 'something got worse' "$log" "$body" "$out" || fail "a 1 is titled as a worsening"
-  grep -qF '**digline stopped this job.** The reason is below.' "$body" || fail "the comment's title"
+  grep -qF '**digline stopped this job.**' "$body" || fail "the comment's title"
   # `below` has to be true: the title, then the reason, in that order.
   awk -v why="$1" 'index($0, "digline stopped this job") { titled = 1 }
                    titled && index($0, why) { found = 1 }
                    END { exit !found }' "$body" || fail "the comment does not say why under its title"
-  grep -F '::error title=digline stopped this job (exit 1)::' "$log" | grep -qF "$1" || fail "the annotation does not say why"
+  grep -F 'error|digline stopped this job (exit 1)|' "$notes" | grep -qF "$1" || fail "the annotation does not say why"
   case "$headline" in *"$1"*) ;; *) fail "the headline does not say why: $headline" ;; esac
 }
 
@@ -233,16 +271,94 @@ stopped "1 check got worse compared with the reference"
 # three causes and not one of them, and says where to look.
 outcome "a 1 that printed nothing" STUB_COMPARE=1
 stopped "a check got worse, a canary moved, or the judge contradicted a person about a reviewed answer"
+! grep -q 'The reason is below' "$body" || fail "the comment promises a reason nobody printed"
 case "$headline" in "digline compare exited 1: digline stopped this job."*"See the job log.") ;;
   *) fail "headline: $headline" ;; esac
 case "$headline" in *"not a verdict"*) fail "a 1 is said not to be a verdict: $headline" ;; esac
+
+# The same with blank lines alone: no text is no reason, and no empty block.
+outcome "a 1 that printed blank lines" STUB_COMPARE=1 STUB_OUT=$'\n  \n\n'
+stopped "a check got worse, a canary moved, or the judge contradicted a person about a reviewed answer"
+! grep -qF '```' "$body" || fail "an empty block is quoted as a comparison"
+
+# A first line that is blank is not a comparison with no reason.
+outcome "a 1 whose first line is blank" STUB_COMPARE=1 STUB_OUT=$'\n \n1 check got worse.\nmore\n'
+stopped "1 check got worse."
+[ "$headline" = "1 check got worse." ] || fail "headline: $headline"
+grep -qF '**digline stopped this job.** The reason is below.' "$body" || fail "the comment's title"
+! grep -q 'printed no reason' "$log" "$body" "$out" || fail "a reason was printed, and it says none was"
+
+# `digline run` compares nothing, so a 1 from it names none of a comparison's
+# causes, whatever it printed.
+outcome "run ended with 1" STUB_RUN=1
+[ "$code" = 1 ] && [ "$exited" = 1 ] || fail "exit-code '$code', exits $exited, not 1"
+[ -z "$key" ] || fail "run-key is '$key' for a run that gave none"
+for where in "$notes" "$body" "$out"; do
+  grep -q 'digline run exited 1: the run stopped before the comparison, so nothing was compared' "$where" \
+    || fail "it does not say nothing was compared: $where"
+  grep -q 'The reason is in the job log' "$where" || fail "it does not say where to look: $where"
+  ! grep -q 'canary\|got worse\|contradicted\|reason is below' "$where" || fail "it names a comparison's causes: $where"
+done
+
+# --- 2c. what is shown is text, and is shown as it was written ---------------- #
+# The annotation is decoded by the runner, so it is encoded first: what comes
+# out is the line digline printed, character for character.
+outcome "a percent in the first line" STUB_COMPARE=1 STUB_OUT=$'coverage 50%25 and 100%0Aof it, at 3:4\n'
+grep -qxF 'error|digline stopped this job (exit 1)|coverage 50%25 and 100%0Aof it, at 3:4' "$notes" \
+  || fail "the annotation is not the line digline printed: $(cat "$notes")"
+outcome "a carriage return in the first line" STUB_COMPARE=1 STUB_OUT=$'one\rtwo\n'
+grep -qxF 'error|digline stopped this job (exit 1)|one\rtwo' "$notes" || fail "$(cat "$notes")"
+# The warning about the store's owner quotes a path, so it is encoded too. The
+# stub `find` is what finds a file of somebody else's.
+printf '#!/usr/bin/env bash\necho theirs\n' > "$work/bin/find"; chmod +x "$work/bin/find"
+outcome "a path the warning quotes" INPUT_ROOT=$'a%25\nb' STUB_STORE=1 STUB_COMPARE=1 STUB_OUT=$'x\n'
+grep -q '^warning|digline wrote files you do not own|.*/a%25\\nb/\.digline holds files' "$notes" || fail "$(cat "$notes")"
+[ "$(wc -l < "$notes")" -eq 2 ] || fail "$(cat "$notes")"
+rm "$work/bin/find"
+
+# A line that starts with `::`, in what either command prints, on either
+# stream, with and without a newline at its end. The only commands the runner
+# acts on are this action's.
+for stream in "STUB_OUT=" "STUB_ERR="; do
+  for end in $'\n' ""; do
+    outcome "a printed line that reads as a command, ${stream%=}${end:+ with a newline}" \
+      "${stream}"$'first\n::warning::from the suite\n::stop-commands::theirs\n::error::last'"${end}" STUB_COMPARE=1
+    [ "$(wc -l < "$notes")" -eq 1 ] || fail "the runner would act on: $(cat "$notes")"
+    grep -q '^error|digline stopped this job (exit 1)|' "$notes" || fail "the annotation was lost: $(cat "$notes")"
+    grep -q '^::warning::from the suite$' "$log" || fail "the line is not shown in the log"
+  done
+done
+# The same where `digline run` is what stops, so the marks close on that path.
+outcome "a printed line that reads as a command, and run stops" STUB_RUN=64 STUB_ERR='::error::from the suite'
+[ "$(wc -l < "$notes")" -eq 1 ] || fail "the runner would act on: $(cat "$notes")"
+grep -q '^error|digline refused the request (exit 64)|' "$notes" || fail "the annotation was lost: $(cat "$notes")"
+
+# The token: long, new at each pair of marks, and not given to the container.
+tokens=$(sed -nE 's/^::stop-commands::([0-9a-f]{32})$/\1/p' "$log")
+outcome "the token is new each time" STUB_COMPARE=0 STUB_OUT=$'Nothing got worse.\n'
+tokens="${tokens}"$'\n'"$(sed -nE 's/^::stop-commands::([0-9a-f]{32})$/\1/p' "$log")"
+[ "$(wc -l <<<"$tokens")" -eq 3 ] || fail "expected three tokens, got: $tokens"
+[ "$(sort -u <<<"$tokens" | wc -l)" -eq 3 ] || fail "a token was used twice: $tokens"
+! grep -qF "$tokens" "$work/case/container-env" || fail "the container was given the token"
+grep -q '^INPUT_IMAGE=' "$work/case/container-env" || fail "the control: the stub saw no environment"
+
+# No token, no run: the step stops before anything is called.
+cat > "$work/bin/od" <<'STUB'
+#!/usr/bin/env bash
+exit 1
+STUB
+chmod +x "$work/bin/od"
+outcome "no random token" STUB_COMPARE=0 STUB_OUT=$'Nothing got worse.\n'
+[ -z "$code" ] && [ "$exited" = 255 ] || fail "exit-code '$code', exits $exited, without a token"
+[ ! -e "$work/case/container-env" ] || fail "a container was started without a token"
+rm "$work/bin/od"
 
 # --- 3. the action fails: not a digline code, and not reported as one --------- #
 outcome "image not pulled" STUB_COMPARE=125
 [ -z "$code" ] || fail "exit-code is '$code' for a code digline never gave"
 [ "$failed" = 125 ] && [ "$exited" = 125 ] || fail "failed '$failed', exits $exited, not 125"
-grep -q '::error title=digline-action failed; not a digline exit code::' "$log" || fail "annotation"
-! grep -q 'digline refused\|::error title=digline:' "$log" || fail "reported as digline's"
+grep -q '^error|digline-action failed; not a digline exit code|' "$notes" || fail "annotation"
+! grep -q 'digline refused\|^error|digline:' "$notes" || fail "reported as digline's"
 grep -q 'This action failed before digline gave an answer' "$body" || fail "comment"
 
 outcome "run's container killed" STUB_RUN=137
