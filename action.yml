@@ -55,7 +55,7 @@ inputs:
       ghcr.io/digline/digline:<version> plus your suite's dependencies — when
       your suite.py imports an application.
     required: false
-    default: "ghcr.io/digline/digline:1.9.0"
+    default: "ghcr.io/digline/digline:1.10.0"
 
   run:
     description: >-
@@ -180,9 +180,10 @@ runs:
         # The resume starts with a newline: output that does not end in one would
         # leave the mark in the middle of a line, where it is not read, and every
         # annotation after it would be lost.
+        token() { od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; }
         stopped=""
         stop_commands() {
-          stopped=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          stopped=$(token)
           # No token, no run: this is the step failing, and the trap records it.
           [ "${#stopped}" -eq 32 ] || { stopped=""; exit 1; }
           echo "::stop-commands::${stopped}"
@@ -272,6 +273,16 @@ runs:
         # digline wants `digline migrate`, one newer wants a newer image, and
         # `migrate` cannot give that. Only digline's message knows which, so the
         # sentence names the mismatch and no direction, and points to the log.
+        #
+        # What was printed, the key and the headline, is written as a block whose
+        # closing line is new each time, so the value holds whatever lines it has.
+        # With no random token the step stopped before anything was printed, and
+        # the constant that is left closes a sentence written here.
+        output() {
+          local end
+          end="DIGLINE_$(token)"
+          printf '%s<<%s\n%s\n%s\n' "$1" "${end}" "$2" "${end}"
+        }
         recorded=""
         record() {
           local what=$1 code=$2 kind headline failed=""
@@ -336,13 +347,11 @@ runs:
 
           {
             echo "exit-code=${code}"
-            echo "run-key=${key}"
+            output run-key "${key}"
             echo "report=${report}"
             echo "kind=${kind}"
             echo "failed=${failed}"
-            echo "headline<<DIGLINE_HEADLINE"
-            echo "${headline}"
-            echo "DIGLINE_HEADLINE"
+            output headline "${headline}"
           } >> "${GITHUB_OUTPUT}"
           recorded=1
 

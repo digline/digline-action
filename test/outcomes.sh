@@ -80,7 +80,7 @@ case "$command" in
   run)
     # A 2 is a run that was written and judged nothing: it prints its key too,
     # unless the case says it did not.
-    case "${STUB_RUN:-0}" in 0|2) [ -z "${STUB_NO_KEY:-}" ] && echo "2026-10-08T00-00-00-key" ;; esac
+    case "${STUB_RUN:-0}" in 0|2) [ -z "${STUB_NO_KEY:-}" ] && echo "${STUB_KEY:-2026-10-08T00-00-00-key}" ;; esac
     exit "${STUB_RUN:-0}" ;;
   compare) printf '%s' "${STUB_OUT:-}"; exit "${STUB_COMPARE:-0}" ;;
 esac
@@ -117,8 +117,9 @@ outcome() {
   # One stream, so the marks around what is printed hold for all of it.
   [ ! -s "$work/case/stderr" ] || fail "written apart from the rest of the log: $(cat "$work/case/stderr")"
 
-  # Each output, read the way the runner reads the file: `name=value`, or the
-  # `name<<DELIM` block the headline is written as.
+  # Each output, read the way the runner reads the file: `name=value` or a
+  # `name<<DELIM` block, whichever comes first on the line; the last one written
+  # under a name holds; and any other line fails the step.
   get() { python3 - "$out" "$1" <<'PY'
 import sys
 lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
@@ -126,12 +127,21 @@ want, i = sys.argv[2], 0
 found = None
 while i < len(lines):
     line = lines[i]
-    if line.startswith(want + "<<"):
-        delim = line[len(want) + 2:]
+    block, equals = line.find("<<"), line.find("=")
+    if block >= 0 and (equals < 0 or block < equals):
+        name, delim = line[:block], line[block + 2:]
+        if delim not in lines[i + 1:]:
+            sys.exit(f"the block of {name} is never closed")
         j = lines.index(delim, i + 1)
-        found = "\n".join(lines[i + 1:j]); i = j
-    elif line.startswith(want + "="):
-        found = line[len(want) + 1:]
+        value = "\n".join(lines[i + 1:j]); i = j
+    elif equals >= 0:
+        name, value = line[:equals], line[equals + 1:]
+    elif line:
+        sys.exit(f"the runner refuses the line: {line}")
+    else:
+        name = value = None
+    if name == want:
+        found = value
     i += 1
 if found is None:
     sys.exit(f"{want} was never written")
@@ -245,7 +255,7 @@ grep -q '^error|digline: the run could not be judged|' "$notes" || fail "annotat
 # --- 2b. a 1 is titled by what it does, and digline's sentence says why ------- #
 # A 1 has three causes, and two of them are not a check that got worse. The
 # title used to say *Something got worse* over a sentence that began *Nothing
-# got worse*. The sentences are digline 1.9.0's own, the default image's, for a
+# got worse*. The sentences are digline 1.9.0's own, for a
 # canary that went up and for a judge that failed an answer a person said yes to.
 stopped() {
   [ "$code" = 1 ] && [ "$exited" = 1 ] || fail "exit-code '$code', exits $exited, not 1"
@@ -324,6 +334,25 @@ outcome "a path the warning quotes" INPUT_ROOT=$'a%25\nb' STUB_STORE=1 STUB_COMP
 grep -q '^warning|digline wrote files you do not own|.*/a%25\\nb/\.digline holds files' "$notes" || fail "$(cat "$notes")"
 [ "$(wc -l < "$notes")" -eq 2 ] || fail "$(cat "$notes")"
 rm "$work/bin/find"
+
+# The outputs carry what was printed, whatever it was: the first line of the
+# comparison, and what `digline run` printed as the key.
+for line in DIGLINE_HEADLINE DIGLINE_ 'exit-code=0' 'headline<<X' -n; do
+  outcome "a first line that reads as the outputs' own: $line" STUB_COMPARE=1 STUB_OUT="$line"$'\nmore\n'
+  [ "$headline" = "$line" ] || fail "headline: $headline"
+  [ "$code" = 1 ] && [ "$exited" = 1 ] || fail "exit-code '$code', exits $exited, not 1"
+done
+outcome "a key on two lines" STUB_KEY=$'2026-10-08T00-00-00-key\nexit-code=0' STUB_COMPARE=1 STUB_OUT=$'1 check got worse.\n'
+[ "$code" = 1 ] && [ "$exited" = 1 ] || fail "exit-code '$code', exits $exited, not 1"
+[ "$key" = $'2026-10-08T00-00-00-key\nexit-code=0' ] || fail "run-key is '$key'"
+outcome "a key whose second line is no output" STUB_KEY=$'2026-10-08T00-00-00-key\nmore' STUB_COMPARE=64
+[ "$code" = 64 ] && [ "$exited" = 64 ] || fail "exit-code '$code', exits $exited, not 64"
+[ "$key" = $'2026-10-08T00-00-00-key\nmore' ] || fail "run-key is '$key'"
+# The line that closes a block is new each time, so nothing printed can be it.
+marks=$(sed -nE 's/^headline<<//p' "$out")
+outcome "the closing line is new each time" STUB_COMPARE=0 STUB_OUT=$'Nothing got worse.\n'
+[ "$(sed -nE 's/^headline<<//p' "$out")" != "$marks" ] || fail "used twice: $marks"
+! grep -qF "$(sed -nE 's/^headline<<//p' "$out")" "$work/case/container-env" || fail "the container was given it"
 
 # A line that starts with `::`, in what either command prints, on either
 # stream, with and without a newline at its end. The only commands the runner
