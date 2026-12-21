@@ -69,7 +69,7 @@
       ]
     }
   ],
-  "schema_version": 26,
+  "schema_version": 27,
   "suite": "gate",
   "target_config": {
     "values": {
